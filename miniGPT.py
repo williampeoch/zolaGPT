@@ -1,0 +1,199 @@
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+import math
+
+
+class CausalMultiHeadAttention(nn.Module):
+    def __init__(self, d_model, n_heads, max_seq_len=240, dropout=0.1):
+        super().__init__()
+
+        self.d_model = d_model
+        self.n_heads = n_heads
+        assert d_model % n_heads == 0
+        self.head_dim = d_model // n_heads
+
+        self.q = nn.Linear(self.d_model, self.d_model)
+        self.k = nn.Linear(self.d_model, self.d_model)
+        self.v = nn.Linear(self.d_model, self.d_model)
+
+        self.out_proj = nn.Linear(self.d_model, self.d_model)
+
+        self.attn_dropout = nn.Dropout(dropout)
+        self.resid_dropout = nn.Dropout(dropout)
+
+        self.register_buffer(
+            "causal_mask",
+            torch.tril(torch.ones(max_seq_len, max_seq_len, dtype=torch.bool))
+        )
+
+
+    def forward(self, x):
+        B, T, D = x.shape
+
+        # 1. Linear projections
+        # (B, T, D)
+        q = self.q(x)
+        k = self.k(x)
+        v = self.v(x)
+
+        # 2. Split into heads
+        # (B, T, D) -> (B, T, H, Dh) -> (B, H, T, Dh)
+        q = q.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
+        k = k.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
+        v = v.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
+
+        # 3. Attention scores
+        # q: (B, H, T, Dh)
+        # k.transpose: (B, H, Dh, T)
+        # q @ k.transpose -> (B, H, T, T)
+        scores = q @ k.transpose(-1, -2)
+
+        # 4. Scale
+        scores = scores / math.sqrt(self.head_dim)
+
+        # 5. Causal mask
+        mask = self.causal_mask[:T, :T]
+        scores = scores.masked_fill(~mask, float("-inf"))
+
+        # 6. Softmax
+        attention_weights = F.softmax(scores, dim=-1)
+        attention_weights = self.attn_dropout(attention_weights)
+
+        # 7. Weighted sum of values
+        # (B, H, T, T) @ (B, H, T, Dh) -> (B, H, T, Dh)
+        out = attention_weights @ v
+
+        # 8. Concatenate the heads
+        # (B, H, T, Dh) -> (B, T, H, Dh) -> (B, T, D)
+        out = out.transpose(1, 2).contiguous()
+        out = out.view(B, T, D)
+
+        # 9. Final projection
+        out = self.out_proj(out)
+        out = self.resid_dropout(out)
+
+        return out
+
+
+class TransformerBlock(nn.Module):
+    def __init__(self, d_model, n_heads, max_seq_len=240, dropout=0.1):
+        super().__init__()
+
+        self.ln1 = nn.LayerNorm(d_model)
+        self.attn = CausalMultiHeadAttention(d_model, n_heads, max_seq_len, dropout)
+
+        self.ln2 = nn.LayerNorm(d_model)
+        self.mlp = nn.Sequential(
+            nn.Linear(d_model, 4 * d_model),
+            nn.GELU(),
+            nn.Linear(4 * d_model, d_model),
+            nn.Dropout(dropout),
+        )
+
+    def forward(self, x):
+
+        # Attention + residual
+        x = x + self.attn(self.ln1(x))
+
+        # MLP + residual
+        x = x + self.mlp(self.ln2(x))
+
+        return x
+
+
+class MinitGPT(nn.Module):
+    def __init__(self, vocab_size, d_model, n_heads, n_layers, max_seq_len=240, dropout=0.1):
+        super().__init__()
+
+        self.max_seq_len = max_seq_len
+        self.vocab_size = vocab_size
+        self.token_embedding = nn.Embedding(vocab_size, d_model)
+        self.positional_encoding = nn.Embedding(max_seq_len, d_model)
+
+        # Transformer blocks
+        self.blocks = nn.ModuleList(
+            [TransformerBlock(d_model, n_heads, max_seq_len, dropout) for _ in range(n_layers)]
+        )
+
+        # Final normalization
+        self.ln_f = nn.LayerNorm(d_model)
+
+        # Projection to vocabulary
+        self.lm_head = nn.Linear(d_model, vocab_size)
+
+
+    def forward(self, idx, targets=None):
+        B, T = idx.shape
+
+        # Token embedding
+        # (B, T) -> (B, T, D)
+        tok_emb = self.token_embedding(idx)
+
+        # Positions
+        positions = torch.arange(T, device=idx.device)
+        pos_emb = self.positional_encoding(positions) # (T, D)
+
+        # Broadcasting
+        # (B, T, D) + (T, D) -> (B, T, D)
+        x = tok_emb + pos_emb
+
+        # Transformer blocks
+        for block in self.blocks:
+            x = block(x)
+
+        # Final normalization
+        x = self.ln_f(x)
+
+        # Predict vocabulary logits
+        # (B, T, D) -> (B, T, vocab_size)
+        logits = self.lm_head(x)
+
+        # loss
+        loss = None
+
+        if targets is not None:
+            # logits
+            # (B, T, V) -> (B*T, V)
+            logits_flat = logits.reshape(B*T, self.vocab_size)
+
+            # targets
+            # (B, T) -> (B*T,)
+            targets_flat = targets.reshape(B*T)
+
+            loss = F.cross_entropy(logits_flat, targets_flat)
+
+        return logits, loss
+
+
+    @torch.no_grad()
+    def generate(self, idx, max_new_tokens, temperature=1.0):
+        for _ in range(max_new_tokens):
+            # Keep only the context of the model
+            idx_cond = idx[:, -self.max_seq_len:]
+
+            # Forward
+            logits, _ = self(idx_cond)
+
+            # Prediction after the last token
+            # (B, T, V) -> (B, V)
+            logits = logits[:, -1, :]
+
+            # Temperature
+            logits = logits / temperature
+
+            # Convert logits into probabilities
+            probs = F.softmax(logits, dim=-1)
+
+            # Sample next token
+            # (B, V) -> (B, 1)
+            next_token = torch.multinomial(probs, num_samples=1)
+
+            # Append it to the sequence
+            # (B, T) + (B, 1) -> (B, T+1)
+            idx = torch.cat([idx, next_token], dim=1)
+
+
+        return idx
+
+
