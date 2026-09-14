@@ -1,5 +1,9 @@
 # ZolaGPT
 
+<p align="center">
+  <img src="assets/zola.jpeg" width="350">
+</p>
+
 A Transformer language model implemented from scratch in PyTorch and trained on French text by Émile Zola.
 
 The goal is to generate Zola-style French text while progressively improving the Transformer implementation and replacing basic components with more modern ones.
