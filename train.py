@@ -9,7 +9,8 @@ learning_rate = 3e-4
 device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
 eval_iters = 200
 d_model = 384
-n_heads = 6
+n_heads = 8
+n_kv_heads = 2
 n_layer = 6
 dropout = 0.2
 
@@ -71,7 +72,7 @@ def estimate_loss():
     return out
 
 
-model = MinitGPT(vocab_size=vocab_size, d_model=d_model, n_heads=n_heads, n_layers=n_layer, max_seq_len=block_size, dropout=dropout)
+model = MinitGPT(vocab_size=vocab_size, d_model=d_model, n_heads=n_heads, n_kv_heads=n_kv_heads, n_layers=n_layer, max_seq_len=block_size, dropout=dropout)
 trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
 print(f"Number of trainable parameters: {trainable_params}")
 model = model.to(device)
