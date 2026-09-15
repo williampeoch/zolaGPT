@@ -11,28 +11,11 @@ The goal of this project is educational: understand each part of a causal langua
 ## What is implemented
 
 - Character level tokenization built from the training corpus
-- Learned token and position embeddings
-- Masked multi head self attention
+- Grouped Query Attention
 - Pre normalization Transformer blocks with residual connections
 - GELU feed forward layers
 - Training and validation loss estimation
 - Temperature controlled autoregressive sampling
-
-## Current model
-
-The training script currently uses:
-
-| Setting | Value |
-| --- | ---: |
-| Parameters | About 10.7 million |
-| Transformer layers | 6 |
-| Attention heads | 6 |
-| Embedding size | 384 |
-| Context length | 16 characters |
-| Dropout | 0.2 |
-| Training steps | 5,000 |
-
-The short context and character level vocabulary make this a compact baseline rather than a modern large language model. Generated text can reproduce local vocabulary and style, but long range coherence remains limited.
 
 ## Repository structure
 
@@ -50,11 +33,3 @@ python train.py
 ```
 
 The script uses Apple MPS when available and otherwise runs on CPU.
-
-## Next steps
-
-- Compare character and subword tokenization
-- Increase the context length
-- Save checkpoints and training curves
-- Improve sampling and inference efficiency
-- Report reproducible comparisons between model versions
