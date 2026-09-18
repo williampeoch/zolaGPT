@@ -12,6 +12,7 @@ The goal of this project is educational: understand each part of a causal langua
 
 - Character level tokenization built from the training corpus
 - Grouped Query Attention
+- RMSNorm
 - Pre normalization Transformer blocks with residual connections
 - GELU feed forward layers
 - Training and validation loss estimation

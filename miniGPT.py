@@ -4,6 +4,18 @@ import torch.nn.functional as F
 import math
 
 
+class RMSNorm(nn.Module):
+    def __init__(self, d_model, eps=1e-5):
+        super().__init__()
+        self.eps = eps
+        self.weight = nn.Parameter(torch.ones(d_model))
+
+    def forward(self, x):
+        rms = torch.sqrt(x.pow(2).mean(dim=-1, keepdim=True) + self.eps)
+        x = x / rms
+        return self.weight * x
+
+
 class CausalGroupedQueryAttention(nn.Module):
     def __init__(self, d_model, n_heads, n_kv_heads, max_seq_len=240, dropout=0.1):
         super().__init__()
@@ -89,10 +101,10 @@ class TransformerBlock(nn.Module):
     def __init__(self, d_model, n_heads, n_kv_heads, max_seq_len=240, dropout=0.1):
         super().__init__()
 
-        self.ln1 = nn.LayerNorm(d_model)
+        self.ln1 = RMSNorm(d_model)
         self.attn = CausalGroupedQueryAttention(d_model=d_model, n_heads=n_heads, n_kv_heads=n_kv_heads, max_seq_len=max_seq_len, dropout=dropout)
 
-        self.ln2 = nn.LayerNorm(d_model)
+        self.ln2 = RMSNorm(d_model)
         self.mlp = nn.Sequential(
             nn.Linear(d_model, 4 * d_model),
             nn.GELU(),
@@ -126,7 +138,7 @@ class MinitGPT(nn.Module):
         )
 
         # Final normalization
-        self.ln_f = nn.LayerNorm(d_model)
+        self.ln_f = RMSNorm(d_model)
 
         # Projection to vocabulary
         self.lm_head = nn.Linear(d_model, vocab_size)
