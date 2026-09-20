@@ -1,5 +1,6 @@
 import torch
 from miniGPT import MinitGPT
+from tokenizer_bpe import train_bpe, encode, decode
 
 batch_size = 32
 block_size = 16
@@ -20,31 +21,16 @@ torch.manual_seed(13)
 with open('assommoir.txt', 'r', encoding='utf-8') as f:
     text = f.read()
 
-chars = sorted(list(set(text)))
-vocab_size = len(chars)
+split_idx = int(0.9 * len(text))
+train_text = text[:split_idx]
+val_text = text[split_idx:]
 
-stoi = {ch:i for i, ch in enumerate(chars)}
-itos = {i:ch for i, ch in enumerate(chars)}
+merges, vocab, train_ids = train_bpe(train_text, target_vocab_size=512)
+val_ids = encode(val_text, merges)
 
-#encoder: take a string, output a list of integers
-def encode(s):
-    integers = []
-    for c in s:
-        integers.append(stoi[c])
-    return integers
-
-# decoder: take a list of integers, output a string
-def decode(integers):
-    strings = []
-    for i in integers:
-        strings.append(itos[i])
-    return ''.join(strings)
-
-
-data = torch.tensor(encode(text), dtype=torch.long)
-n = int(0.9*len(data))
-train_data = data[:n]
-val_data = data[n:]
+vocab_size = len(vocab)
+train_data = torch.tensor(train_ids, dtype=torch.long)
+val_data = torch.tensor(val_ids, dtype=torch.long)
 
 
 def get_batch(split):
@@ -94,6 +80,18 @@ for step in range(max_iters):
     optimizer.step()
 
 
-context = torch.zeros((1, 1), dtype=torch.long, device=device)
-print(decode(model.generate(context, max_new_tokens=500)[0].tolist()))
-open('more.txt', 'w').write(decode(model.generate(context, max_new_tokens=10000)[0].tolist()))
+model.eval()
+
+prompt = "Gervaise "
+context = torch.tensor(
+    [encode(prompt, merges)],
+    dtype=torch.long,
+    device=device,
+)
+
+generated = model.generate(context, max_new_tokens=500)
+print(decode(generated[0].tolist(), vocab))
+
+generated_long = model.generate(context, max_new_tokens=10000)
+with open("more.txt", "w", encoding="utf-8") as f:
+    f.write(decode(generated_long[0].tolist(), vocab))
