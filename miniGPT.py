@@ -97,6 +97,23 @@ class CausalGroupedQueryAttention(nn.Module):
         return out
 
 
+class SwiGLU(nn.Module):
+    def __init__(self, d_model, dropout):
+        super().__init__()
+        hidden_dim = round(8 * d_model / 3)
+
+        self.gate = nn.Linear(d_model, hidden_dim, bias=False)
+        self.value = nn.Linear(d_model, hidden_dim, bias=False)
+        self.out = nn.Linear(hidden_dim, d_model, bias=False)
+        self.dropout = nn.Dropout(dropout)
+
+    def forward(self, x):
+        gate = F.silu(self.gate(x))
+        value = self.value(x)
+        mixed = gate * value
+        return self.dropout(self.out(mixed))
+
+
 class TransformerBlock(nn.Module):
     def __init__(self, d_model, n_heads, n_kv_heads, max_seq_len=240, dropout=0.1):
         super().__init__()
@@ -105,12 +122,7 @@ class TransformerBlock(nn.Module):
         self.attn = CausalGroupedQueryAttention(d_model=d_model, n_heads=n_heads, n_kv_heads=n_kv_heads, max_seq_len=max_seq_len, dropout=dropout)
 
         self.ln2 = RMSNorm(d_model)
-        self.mlp = nn.Sequential(
-            nn.Linear(d_model, 4 * d_model),
-            nn.GELU(),
-            nn.Linear(4 * d_model, d_model),
-            nn.Dropout(dropout),
-        )
+        self.mlp = SwiGLU(d_model, dropout)
 
     def forward(self, x):
 
