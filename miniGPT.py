@@ -29,6 +29,19 @@ class CausalGroupedQueryAttention(nn.Module):
         self.head_dim = d_model // n_heads
         self.n_rep = n_heads // n_kv_heads
 
+        if self.head_dim % 2 != 0:
+            raise ValueError("RoPE requires an even head_dim")
+
+        base = 10000.0
+        pair_dims = torch.arange(0, self.head_dim, 2, dtype=torch.float32)
+        inv_freq = base ** (-pair_dims / self.head_dim)
+
+        positions = torch.arange(max_seq_len, dtype=torch.float32)
+        angles = positions[:, None] * inv_freq[None, :]
+
+        self.register_buffer("rope_cos", angles.cos(), persistent=False)
+        self.register_buffer("rope_sin", angles.sin(), persistent=False)
+
         self.q = nn.Linear(d_model, n_heads * self.head_dim)
         self.k = nn.Linear(d_model, n_kv_heads * self.head_dim)
         self.v = nn.Linear(d_model, n_kv_heads * self.head_dim)
@@ -42,6 +55,19 @@ class CausalGroupedQueryAttention(nn.Module):
             "causal_mask",
             torch.tril(torch.ones(max_seq_len, max_seq_len, dtype=torch.bool))
         )
+
+    def apply_rope(self, x):
+        T = x.size(-2)
+        cos = self.rope_cos[:T].to(dtype=x.dtype)
+        sin = self.rope_sin[:T].to(dtype=x.dtype)
+
+        even = x[..., 0::2]
+        odd = x[..., 1::2]
+
+        rotated_even = even * cos - odd * sin
+        rotated_odd = even * sin + odd * cos
+
+        return torch.stack((rotated_even, rotated_odd), dim=-1).flatten(-2)
 
 
     def forward(self, x):
@@ -58,6 +84,9 @@ class CausalGroupedQueryAttention(nn.Module):
         # k/v : (B, T, Hkv*Dh) -> (B, T, Hkv, Dh) -> (B, Hkv, T, Dh)
         k = k.view(B, T, self.n_kv_heads, self.head_dim).transpose(1, 2)
         v = v.view(B, T, self.n_kv_heads, self.head_dim).transpose(1, 2)
+
+        q = self.apply_rope(q)
+        k = self.apply_rope(k)
 
         # Share K/V between query heads
         # k/v : (B, Hkv, T, Dh) -> (B, Hq, T, Dh)
@@ -142,7 +171,6 @@ class MinitGPT(nn.Module):
         self.max_seq_len = max_seq_len
         self.vocab_size = vocab_size
         self.token_embedding = nn.Embedding(vocab_size, d_model)
-        self.positional_encoding = nn.Embedding(max_seq_len, d_model)
 
         # Transformer blocks
         self.blocks = nn.ModuleList(
@@ -158,18 +186,9 @@ class MinitGPT(nn.Module):
 
     def forward(self, idx, targets=None):
         B, T = idx.shape
-
-        # Token embedding
-        # (B, T) -> (B, T, D)
-        tok_emb = self.token_embedding(idx)
-
-        # Positions
-        positions = torch.arange(T, device=idx.device)
-        pos_emb = self.positional_encoding(positions) # (T, D)
-
-        # Broadcasting
-        # (B, T, D) + (T, D) -> (B, T, D)
-        x = tok_emb + pos_emb
+        if T > self.max_seq_len:
+            raise ValueError(f"Sequence has {T} tokens, but max_seq_len is {self.max_seq_len}")
+        x = self.token_embedding(idx)
 
         # Transformer blocks
         for block in self.blocks:
