@@ -1,3 +1,5 @@
+from heapq import heappop, heappush
+
 
 def get_stats(ids):
     counts = {}
@@ -41,15 +43,39 @@ def train_bpe(text, target_vocab_size=512):
 
 def encode(text, merges):
     ids = list(text.encode("utf-8"))
+    size = len(ids)
+    if size < 2:
+        return ids
 
-    while len(ids) >= 2:
-        pairs = get_stats(ids)
-        pair = min(pairs, key=lambda p: merges.get(p, float("inf")))
-        if pair not in merges:
-            break
-        ids = merge(ids, pair, merges[pair])
+    previous = list(range(-1, size - 1))
+    following = list(range(1, size)) + [-1]
+    queue = []
 
-    return ids
+    def schedule(left, right):
+        if left >= 0 and right >= 0:
+            rank = merges.get((ids[left], ids[right]))
+            if rank is not None:
+                heappush(queue, (rank, left, right))
+
+    for left in range(size - 1):
+        schedule(left, left + 1)
+
+    # A pair formed by a merge can only have a higher rank than that merge.
+    # Equal-rank occurrences therefore merge left to right as in training.
+    while queue:
+        rank, left, right = heappop(queue)
+        if following[left] != right or merges.get((ids[left], ids[right])) != rank:
+            continue
+        ids[left] = rank
+        successor = following[right]
+        following[left] = successor
+        following[right] = -2
+        if successor >= 0:
+            previous[successor] = left
+        schedule(previous[left], left)
+        schedule(left, successor)
+
+    return [token for index, token in enumerate(ids) if following[index] != -2]
 
 
 def decode(ids, vocab):

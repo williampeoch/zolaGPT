@@ -219,7 +219,9 @@ class MinitGPT(nn.Module):
 
 
     @torch.no_grad()
-    def generate(self, idx, max_new_tokens, temperature=1.0):
+    def generate(self, idx, max_new_tokens, temperature=1.0, eos_id=None):
+        if eos_id is not None:
+            finished = torch.zeros_like(idx[:, :1], dtype=torch.bool)
         for _ in range(max_new_tokens):
             # Keep only the context of the model
             idx_cond = idx[:, -self.max_seq_len:]
@@ -241,10 +243,15 @@ class MinitGPT(nn.Module):
             # (B, V) -> (B, 1)
             next_token = torch.multinomial(probs, num_samples=1)
 
+            if eos_id is not None:
+                next_token = next_token.masked_fill(finished, eos_id)
+                finished = finished | (next_token == eos_id)
+
             # Append it to the sequence
             # (B, T) + (B, 1) -> (B, T+1)
             idx = torch.cat([idx, next_token], dim=1)
-
+            if eos_id is not None and finished.all():
+                break
 
         return idx
 

@@ -34,3 +34,47 @@ python train.py
 ```
 
 The script uses Apple MPS when available and otherwise runs on CPU.
+
+## TinyStories two-word challenge
+
+Give miniGPT two English words and see whether it uses both in a short story.
+The SFT scripts use the raw TinyStories train and validation files in
+`data/tinystories/` and the pretrained checkpoint in `runs/tinystories-10m/best.pt`.
+
+```bash
+python prepare_sft.py
+python train_sft.py
+python play_story.py frog key
+python play_story.py --prompt "Tell me a story about a frog who finds a key."
+python play_story.py --compare --report runs/tinystories-sft-words/comparison.json
+```
+
+Preparation saves 2,000 training examples, 200 validation examples and 20 held-out
+word pairs in `data/sft-words/`. A cap on each word pair keeps frequent combinations
+from dominating either split. Training uses the pretrained tokenizer, learns
+from story and end-of-story targets, and saves the best validation checkpoint in
+`runs/tinystories-sft-words/best.pt`. The comparison gives both models the
+same held-out prompts and scores whole-word matches in the generated stories.
+
+## Free-form story prompts
+
+The free-form mode uses a separate checkpoint trained on [TinyStoriesInstruct](https://huggingface.co/datasets/roneneldan/TinyStoriesInstruct).
+Its training prompts include story ideas in everyday English and invented names.
+The byte-level BPE can encode unfamiliar spellings. Reproducing a name or using
+an unfamiliar word appropriately is a learned behavior.
+
+```bash
+python prepare_instruct.py
+python train_sft.py --data-dir data/sft-instruct --run-dir runs/tinystories-sft-instruct --batch-size 8 --epochs 2 --learning-rate 1e-4
+python play_story.py --prompt "Tell me a story about a fox named Zorple who finds a bell."
+```
+
+Run `python play_story.py` for interactive entry. If the instruction checkpoint
+is unavailable, free-form mode uses the original two-word SFT checkpoint.
+
+Use `--start` to keep an invented word exactly as written and have the model
+continue the opening. You can combine it with `--prompt` for extra direction.
+
+```bash
+python play_story.py --start "A little fox named Zorple found a mosswhistle under a tree."
+```
